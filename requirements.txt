@@ -1,0 +1,11 @@
+Flask
+flask-cors
+flask_swagger_ui
+pyOpenSSL
+gunicorn
+filetype
+structlog
+google-genai
+werkzeug
+pyyaml
+ 
