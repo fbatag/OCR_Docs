@@ -8,4 +8,7 @@ structlog
 google-genai
 werkzeug
 pyyaml
+google-cloud-storage
+requests
+
  

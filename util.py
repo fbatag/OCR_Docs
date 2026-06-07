@@ -11,11 +11,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-
-
 from __future__ import annotations
-from collections.abc import Callable
-from functools import wraps
 import structlog
 
 def field_name_modifier(
@@ -43,6 +39,14 @@ def getJSONLogger() -> structlog._config.BoundLoggerLazyProxy:
     return structlog.get_logger()
 
 logger = getJSONLogger()
+
+
+def get_iap_user(request):
+    print("METHOD: get_iap_user")
+    user = request.headers.get('X-Goog-Authenticated-User-Email', "None")
+    if user != "None":
+        user = user.replace("accounts.google.com:","")
+    return user
 
 def logging_flush() -> None:
     # Setting PYTHONUNBUFFERED in Dockerfile ensured no buffering

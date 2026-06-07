@@ -1,0 +1,390 @@
+<!docType html>
+<html>
+
+<head>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>WebAgent</title>
+
+    <!-- Widget JavaScript bundle -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.10.377/pdf.min.js"></script>
+    <script>
+        pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.10.377/pdf.worker.min.js";
+    </script>
+
+    <!-- script src="https://cloud.google.com/ai/gen-app-builder/client?hl=pt-BR"></script -->
+
+    <!-- Search widget element is not visible by default -->
+    <!-- gen-search-widget configId="3ed46650-16b3-4aa6-9234-1a2d737b3b1c" triggerId="searchWidgetTrigger" authToken="{{ jwt_token }}"-->
+    <!--gen-search-widget configId="d47b7c6b-e5b1-4b75-b4ee-99981b49cc31" triggerId="searchWidgetTrigger">
+    </gen-search-widget-->
+    <!--input type="hidden" id="jwt_token" name="jwt_token" value="{{ jwt_token }}"-->
+</head>
+
+<body>
+    <form id="index_form" action="/" method="POST" enctype="multipart/form-data">
+        <b style="float: right; text-align: right;">{{ user_version_info }}</b>
+        </br></br>
+        <!-- Element that opens the widget on click. It does not have to be an fileInputElement -->
+        <!--div class="form-box">
+            <fileInputElement placeholder="Mundo real" id="searchWidgetTrigger" />
+        </div-->
+        <div class="form-box">
+            <button type="button" id="loadImageFileButton" class="btn-file">Carregar Imagem/PDF</button>
+            <button type="button" id="loadImageFolderButton" class="btn-file">Carregar pasta</button>
+        </div>
+        <div class="form-box" id="docTypeAllContainer" style="display: none;">
+            <button type="button" id="setToAllDocs" class="btn-general">Aplica config a todos docs</button>
+            &nbsp;&nbsp;
+            <label for="slc_model_name">Modelo:</label>
+            <select id="slc_model_name">
+                <option value="gemini-2.5-flash">Gemini-2.5-flash</option>
+                <option value="gemini-3.5-flash">Gemini-3.5-flash</option>
+                <option value="gemini-2.5-flash-lite">Gemini-2.5-flash-lite</option>
+            </select>
+            &nbsp;&nbsp;
+            <label for="allDocType">Tipo Doc.:</label>
+            <input type="text" id="allDocType" style="width: 40px;">
+            &nbsp;&nbsp;
+            <label for="repeats">Repetições:</label>
+            <input type="number" id="repeats_input" value="1" min="1" style="width: 40px;">
+            &ensp;&ensp;
+            <label for="interval">Intervalo:</label>
+            <input type="number" id="interval_input" value="0" min="0" style="width: 40px;">
+            </br></br>
+            <button type="button" id="processAllFilesButton">Lê todos</button>
+            <input type="checkbox" id="masterShowErrorCheckbox" checked>
+            <label for="masterShowErrorCheckbox">Mostrar todos logs</label>
+            <!-- button type="button" id="deleteAll" class="delete-button">Deleta todos</button> sí dar refresh na pagina que deleta trodos-->
+        </div>
+        <div id="image-container"></div>
+    </form>
+
+    <script>
+        const SendingType = {
+            FILE: 'File',
+            BINARY: 'Binary'
+        };
+
+        const imageContainer = document.getElementById('image-container');
+        const fileInputElement = document.createElement('input');
+        fileInputElement.type = 'file';
+
+        const loadImageFileButton = document.getElementById("loadImageFileButton");
+        const loadImageFolderButton = document.getElementById("loadImageFolderButton");
+        const processAllFilesButton = document.getElementById("processAllFilesButton");
+        // const deleteAllButton = document.getElementById("deleteAllButton"); só fazer refrresh na pagina que limpa o que foi carregado
+        const docTypeAllContainer = document.getElementById("docTypeAllContainer");
+        const slc_model_name = document.getElementById("slc_model_name");
+        const allDocType = document.getElementById("allDocType");
+        const repeats_input = document.getElementById("repeats_input");
+        const interval_input = document.getElementById("interval_input");
+
+        loadImageFileButton.addEventListener("click", function () {
+            fileInputElement.webkitdirectory = false;
+            fileInputElement.click();
+        });
+
+        loadImageFolderButton.addEventListener("click", async function () {
+            fileInputElement.webkitdirectory = true;
+            fileInputElement.click();
+        });
+
+        fileInputElement.onchange = async e => {
+            const files = e.target.files;
+            //imageContainer.innerHTML = ''; // Clear previous results - for now, accumulating. Delete button can be used or reload the page
+            for (const file of files) {
+                if (file.type.startsWith('image/') || file.type === 'application/pdf') {
+                    loadFile(file)
+                }
+            }
+        };
+
+        function getField(jsonString) {
+            try {
+                const data = JSON.parse(jsonString);
+                return data.guideType || data.docType || "none";
+            } catch (error) {
+                console.error("Erro ao analisar a string JSON:", error);
+            }
+            return "none";
+        }
+
+        async function processFile(file, fileDivElement, sendButton, deleteButton, modelslc, docTypeText, apiResultElement, docLogElement, errorLogElement, repeatsElem, intervalElem) {
+            if (sendButton.textContent == "Pare") {
+                sendButton.style.backgroundColor = ""; // Reset color
+                sendButton.disabled = true;
+                return;
+            }
+            errorLogElement.textContent = "";
+            apiResultElement.textContent = "";
+            docLogElement.textContent = "";
+            const repeats = parseInt(repeatsElem.value, 10) || 1;
+            deleteButton.disabled = true;
+            repeatsElem.disabled = true;
+            processAllFilesButton.disabled = true;
+            loadImageFolderButton.disabled = true;
+            loadImageFileButton.disabled = true;
+            if (repeats == 1) sendButton.disabled = true;
+            else {
+                sendButton.textContent = "Pare";
+                sendButton.style.backgroundColor = "red";
+            }
+            let ilegiveis = 0;
+            let totaltime = 0.0;
+            for (let i = 0; i < repeats; i++) {
+                console.log(`File: ${file.name}, Repeat: ${i + 1}/${repeats}`);
+
+                apiResultElement.textContent = `Processsando ${i + 1}/${repeats} por favor, espere.....`;
+                try {
+                    const startTime = performance.now();
+                    const result = await sendFile(file, modelslc.value, docTypeText.value);
+                    const duration = (performance.now() - startTime) / 1000;
+                    totaltime = totaltime + duration;
+                    const durationStr = duration.toFixed(2);
+                    console.log(`API Response Time: ${durationStr}s`);
+                    apiResultElement.textContent = `Resp.: ${i + 1}/${repeats} (${durationStr}s) ${modelslc.value}\n` + result;
+                    const guideType = getField(result);
+                    console.log(`guideType: ${guideType}`);
+                    if (!guideType) {
+                        ilegiveis++;
+                        docLogElement.textContent += `${i + 1}/${repeats} (${durationStr}s) ilegiveis: ${ilegiveis} ${modelslc.value}\n`;
+                    }
+                    else {
+                        docLogElement.textContent += `${i + 1}/${repeats} (${durationStr}s) ${guideType} ${modelslc.value}\n`;
+                    }
+                }
+                catch (error) {
+                    errorLogElement.textContent += `Repet.: ${i + 1}/${repeats}: ${error}\n`;
+                    apiResultElement.textContent = "";
+                }
+                var interval = (parseInt(intervalElem.value, 10) || 0) * 1000;
+                console.log(`File: ${file.name}, Repeat: ${i + 1}/${repeats} Interval: ${interval}s`);
+                if (i < repeats && !sendButton.disabled && interval > 0) {
+                    await new Promise(resolve => setTimeout(resolve, interval));
+                }
+                //apiResultElement.textContent = `${guideType}\nRepet.: ${i + 1}/${repeats}\n${apiResultElement.textContent}`;
+                if (sendButton.disabled) {
+                    const averageTime = (totaltime / (i + 1)).toFixed(2);
+                    docLogElement.textContent += `Average time: ${averageTime}s (Stopped after ${i + 1} iterations)`;
+                    break;
+                }
+                if (i === repeats - 1) {
+                    const averageTime = (totaltime / repeats).toFixed(2);
+                    docLogElement.textContent += `Average time: ${averageTime}s`;
+                }
+            }
+
+            deleteButton.disabled = false;
+            sendButton.textContent = "Lê guia";
+            sendButton.style.backgroundColor = ""; // Reset color
+            sendButton.disabled = false;
+            repeatsElem.disabled = false;
+            processAllFilesButton.disabled = false;
+            loadImageFolderButton.disabled = false;
+            loadImageFileButton.disabled = false;
+        }
+
+        function updateDynamicElementsVisibility() {
+            const fileDivElements = document.querySelectorAll('.image-and-result-visualization');
+            const hasFiles = fileDivElements.length > 0;
+            docTypeAllContainer.style.display = hasFiles ? 'inline-block' : 'none';
+        }
+
+        function loadFile(file) {
+            const fileDivElement = createFileDivElement(file);
+            imageContainer.appendChild(fileDivElement);
+            updateDynamicElementsVisibility();
+            showImageFile(fileDivElement, file);
+            const errorDiv = fileDivElement.querySelector('.error-div');
+            const sendButton = fileDivElement.querySelector('.send-file-button');
+            const deleteButton = fileDivElement.querySelector('.delete-button');
+            sendButton.addEventListener('click', () => processFile(
+                file, fileDivElement, sendButton, deleteButton,
+                fileDivElement.querySelector('.model-slc'),
+                fileDivElement.querySelector('.doc-type'),
+                fileDivElement.querySelector('.api-result'),
+                fileDivElement.querySelector('.doc-log'),
+                fileDivElement.querySelector('.error-log'),
+                fileDivElement.querySelector('.repeats'),
+                fileDivElement.querySelector('.interval')));
+            deleteButton.addEventListener('click', () => {
+                fileDivElement.remove();
+                updateDynamicElementsVisibility();
+            });
+            const showErrorCheckbox = fileDivElement.querySelector('.showErrorCheckbox');
+            showErrorCheckbox.addEventListener('change', () => {
+                errorDiv.style.display = showErrorCheckbox.checked ? 'block' : 'none';
+            });
+        }
+
+        function createFileDivElement(file) {
+            const fileDivElement = document.createElement('div');
+            fileDivElement.className = 'image-and-result-visualization';
+            var filename = file.name;
+            if (fileInputElement.webkitdirectory)
+                filename = file.webkitRelativePath;
+            fileDivElement.innerHTML = `
+                                <div style="flex: 1; overflow-x: auto;">
+                                    <h3>${filename}</h3>
+                                    <label for="slc_model_name-${filename}">Modelo:</label>
+                                    <select id="slc_model_name-${filename}"class="model-slc">
+                                        <option value="gemini-2.5-flash">Gemini-2.5-flash</option>
+                                        <option value="gemini-3.5-flash">Gemini-3.5-flash</option>
+                                        <option value="gemini-2.5-flash-lite">Gemini-2.5-flash-lite</option>
+                                    </select>
+                                    </br>
+                                    <label for="doc-type-${filename}">Tipo Doc.:</label>
+                                    <input type="text" class="doc-type" id="doc-type-${filename}" name="doc-type-${filename}" style="width: 40px;">&ensp;
+                                    <label for="showErrorCheckbox">Show Error Log</label>
+                                    <input type="checkbox" class="showErrorCheckbox" checked>
+                                    </br>
+                                    <label for="repeats-${filename}">Repetições:</label>
+                                    <input type="number" class="repeats" id="repeats-${filename}" value="1" min="1" style="width: 40px;">&ensp;
+                                    <label for="interval-${filename}">Intervalo:</label>
+                                    <input type="number" class="interval" id="interval-${filename}" value="0" min="0" style="width: 40px;">&ensp;
+                                    </br></br>
+                                    <button type="button" class="send-file-button">Lê guia</button>&ensp;
+                                    <button type="button" class="delete-button">Deleta</button></br></br>
+                                    <img style="max-width: 100%; height: auto;" alt="${file.name}">
+                                </div>
+                                <div style="flex: 1; overflow-x: auto;">
+                                    <h3>API Result</h3>
+                                    <pre class="api-result" style="white-space: pre-wrap; word-wrap: break-word;"></pre>
+                                </div>
+                                <div class="error-div" style="flex: 1; overflow-x: auto;">
+                                    <h3>Log docs</h3>
+                                    <pre class="doc-log" style="white-space: pre-wrap; word-wrap: break-word;"></pre></br>
+                                    <h3>Log erros:</h3>
+                                    <pre class="error-log" style="white-space: pre-wrap; word-wrap: break-word;"></pre>
+                                </div>
+                            `;
+            return fileDivElement;
+        }
+
+        function showImageFile(fileDivElement, file) {
+            const imgElement = fileDivElement.querySelector('img');
+            if (file.type === 'application/pdf') {
+                const reader = new FileReader();
+                reader.onload = async function (event) {
+                    const pdfData = new Uint8Array(event.target.result);
+                    const pdf = await pdfjsLib.getDocument({ data: pdfData }).promise;
+                    const page = await pdf.getPage(1);
+                    const viewport = page.getViewport({ scale: 1.5 });
+                    const canvas = document.createElement('canvas');
+                    const context = canvas.getContext('2d');
+                    canvas.height = viewport.height;
+                    canvas.width = viewport.width;
+                    await page.render({ canvasContext: context, viewport: viewport }).promise;
+                    imgElement.src = canvas.toDataURL();
+                };
+                reader.readAsArrayBuffer(file);
+            } else {
+                imgElement.src = URL.createObjectURL(file);
+            }
+        }
+
+        async function sendFile(file, modelName, docType, sendingType = SendingType.FILE) {
+            // Disable buttons to prevent multiple submissions while processing            
+            const formData = new FormData();
+            formData.append("model", modelName);
+            formData.append("doc-type", docType);
+            console.log("model", modelName, "doc-type", docType, "File ", file.name, " type: ", file.type, " size: ", file.size);
+            if (sendingType === SendingType.FILE) {
+                formData.append(file.name, file);
+                return await callApi(formData);
+            } else {
+                const reader = new FileReader();
+                reader.onloadend = async () => {
+                    // reader.result contains the file content
+                    //console.log('File contet size:', reader.result.length ? reader.result.length : reader.result.byteLength);
+                    //console.log('File as data:', reader.result);
+                    if (sendingType === SendingType.BINARY) {
+                        const blob = new Blob([reader.result], { type: "application/octet-stream" });
+                        formData.append(file.name, blob);
+                    }
+                    return await callApi(formData);
+                }
+                reader.onerror = (error) => {
+                    errorText = 'Error reading file:' + error;
+                    console.error(errorText);
+                    // Re-enable buttons on file read error, as the API call won't be made.
+                    throw errorText;
+                };
+                if (sendingType === SendingType.BINARY) {
+                    //formData.append("datatype", SendingType.BINARY);
+                    reader.readAsArrayBuffer(file);
+                }
+            }
+        }
+
+        async function callApi(formData) {
+            console.log("Calling API readDoc");
+            const response = await fetch("/readDoc", {
+                method: "POST",
+                body: formData,
+            });
+            if (response.ok) {
+                console.log("Response ok");
+                return await response.text();
+            } else {
+                console.log("Response error");
+                const serverError = await response.text();
+                const errorText = `API response error: ${response.status} - ${serverError}`
+                throw errorText;
+            }
+        }
+
+        processAllFilesButton.addEventListener("click", async function () {
+            const fileDivElements = document.querySelectorAll('.image-and-result-visualization');
+            for (const fileDivElement of fileDivElements) {
+                const sendButton = fileDivElement.querySelector('.send-file-button');
+                sendButton.click();
+            }
+        });
+
+        document.getElementById("setToAllDocs").addEventListener("click", function () {
+            const docTypeInputs = document.querySelectorAll('.doc-type');
+            docTypeInputs.forEach(input => {
+                input.value = allDocType.value;
+            });
+
+            const modelSlcInputs = document.querySelectorAll('.model-slc');
+            modelSlcInputs.forEach(input => {
+                input.value = slc_model_name.value;
+            });
+
+            const repeatsInputs = document.querySelectorAll('.repeats');
+            repeatsInputs.forEach(input => {
+                input.value = repeats_input.value;
+            });
+
+            const intervalInputs = document.querySelectorAll('.interval');
+            intervalInputs.forEach(input => {
+                input.value = interval_input.value;
+            });
+        });
+
+        document.getElementById('masterShowErrorCheckbox').addEventListener('change', function () {
+            const isChecked = this.checked;
+            const allCheckboxes = document.querySelectorAll('.showErrorCheckbox');
+            allCheckboxes.forEach(checkbox => {
+                if (checkbox.checked !== isChecked) {
+                    checkbox.checked = isChecked;
+                    // Manually trigger the change event for each checkbox
+                    const event = new Event('change');
+                    checkbox.dispatchEvent(event);
+                }
+            });
+        });
+
+        // Ask the authorization token for the application
+        // Set authorization token.
+        //const jwt_token = document.getElementById("jwt_token").value;
+        //const searchWidget = document.querySelector('gen-search-widget');
+        //searchWidget.authToken = jwt_token;    
+    </script>
+</body>
+
+</html>
