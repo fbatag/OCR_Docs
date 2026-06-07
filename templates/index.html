@@ -62,11 +62,6 @@
     </form>
 
     <script>
-        const SendingType = {
-            FILE: 'File',
-            BINARY: 'Binary'
-        };
-
         const imageContainer = document.getElementById('image-container');
         const fileInputElement = document.createElement('input');
         fileInputElement.type = 'file';
@@ -285,38 +280,13 @@
             }
         }
 
-        async function sendFile(file, modelName, docType, sendingType = SendingType.FILE) {
-            // Disable buttons to prevent multiple submissions while processing            
+        async function sendFile(file, modelName, docType) {
             const formData = new FormData();
             formData.append("model", modelName);
             formData.append("doc-type", docType);
             console.log("model", modelName, "doc-type", docType, "File ", file.name, " type: ", file.type, " size: ", file.size);
-            if (sendingType === SendingType.FILE) {
-                formData.append(file.name, file);
-                return await callApi(formData);
-            } else {
-                const reader = new FileReader();
-                reader.onloadend = async () => {
-                    // reader.result contains the file content
-                    //console.log('File contet size:', reader.result.length ? reader.result.length : reader.result.byteLength);
-                    //console.log('File as data:', reader.result);
-                    if (sendingType === SendingType.BINARY) {
-                        const blob = new Blob([reader.result], { type: "application/octet-stream" });
-                        formData.append(file.name, blob);
-                    }
-                    return await callApi(formData);
-                }
-                reader.onerror = (error) => {
-                    errorText = 'Error reading file:' + error;
-                    console.error(errorText);
-                    // Re-enable buttons on file read error, as the API call won't be made.
-                    throw errorText;
-                };
-                if (sendingType === SendingType.BINARY) {
-                    //formData.append("datatype", SendingType.BINARY);
-                    reader.readAsArrayBuffer(file);
-                }
-            }
+            formData.append(file.name, file);
+            return await callApi(formData);
         }
 
         async function callApi(formData) {

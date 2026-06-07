@@ -75,15 +75,6 @@ def read_doc() -> Response:
         traceback.print_exc()
         return errorContent(f"Não foi possível ler o documento. Erro: {e}")
 
-def test(model_name):
-    contents = getContents(None, "Que dia é hoje")
-    response = client.models.generate_content(
-        model = model_name,
-        contents = contents,
-        config = genai_util.getGenAiConfig(None)
-    )
-    print("TESTE --- " + response.text)
-
 def classifyDoc(model_name, docPart):
     contents = getContents(docPart, model_prompts.DOC_TYPE)
     response = client.models.generate_content(
